@@ -247,9 +247,13 @@ void weak_function up_timer_getmask(FAR clock_t *mask)
 {
   uint32_t maxticks;
 
-  TIMER_TICK_MAXTIMEOUT(g_timer.lower, &maxticks);
-
   *mask = 0;
+  if (g_timer.lower == NULL ||
+      TIMER_TICK_MAXTIMEOUT(g_timer.lower, &maxticks) < 0)
+    {
+      return;
+    }
+
   while (1)
     {
       clock_t next = (*mask << 1) | 1;
@@ -281,8 +285,11 @@ int weak_function up_timer_gettime(struct timespec *ts)
 
   if (g_timer.lower != NULL)
     {
-      ts->tv_sec  = current_usec() / USEC_PER_SEC;
-      ts->tv_nsec = (current_usec() % USEC_PER_SEC) * NSEC_PER_USEC;
+      /* Both parts must describe the same instant at a second rollover. */
+
+      uint64_t usec = current_usec();
+      ts->tv_sec  = usec / USEC_PER_SEC;
+      ts->tv_nsec = (usec % USEC_PER_SEC) * NSEC_PER_USEC;
       ret = OK;
     }
 

@@ -672,11 +672,14 @@ if(NOT CONFIG_ARCH_SIM AND NOT CONFIG_ARCH_TOOLCHAIN_TASKING)
   get_filename_component(LD_SCRIPT_NAME ${ldscript} NAME)
   set(LD_SCRIPT_TMP "${CMAKE_BINARY_DIR}/${LD_SCRIPT_NAME}.tmp")
 
-  nuttx_generate_preprocess_target(SOURCE_FILE ${ldscript} TARGET_FILE
-                                   ${LD_SCRIPT_TMP})
+  get_property(ldscript_depends GLOBAL PROPERTY LD_SCRIPT_DEPENDS)
+  nuttx_generate_preprocess_target(
+    SOURCE_FILE ${ldscript} TARGET_FILE ${LD_SCRIPT_TMP}
+    DEPENDS ${ldscript_depends})
 
   add_custom_target(ldscript_tmp DEPENDS ${LD_SCRIPT_TMP})
   add_dependencies(nuttx ldscript_tmp)
+  set_property(TARGET nuttx APPEND PROPERTY LINK_DEPENDS ${LD_SCRIPT_TMP})
 
   set(ldscript ${LD_SCRIPT_TMP})
 endif()

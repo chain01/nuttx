@@ -66,7 +66,11 @@ int spi_transfer(FAR struct spi_dev_s *spi, FAR struct spi_sequence_s *seq)
 
   /* Get exclusive access to the SPI bus */
 
-  SPI_LOCK(spi, true);
+  ret = SPI_LOCK(spi, true);
+  if (ret < 0)
+    {
+      return ret;
+    }
 
   /* Establish the fixed SPI attributes for all transfers in the sequence */
 
@@ -139,7 +143,7 @@ int spi_transfer(FAR struct spi_dev_s *spi, FAR struct spi_sequence_s *seq)
     }
 
   SPI_SELECT(spi, seq->dev, false);
-  SPI_LOCK(spi, false);
-  return ret;
+  int unlockret = SPI_LOCK(spi, false);
+  return ret < 0 ? ret : unlockret;
 }
 
