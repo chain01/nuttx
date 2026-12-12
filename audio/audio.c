@@ -97,6 +97,7 @@ struct audio_upperhalf_s
   struct audio_status_s        *status;  /* lowerhalf driver status */
   struct file                  file;     /* dump file */
   bool                         dump;     /* dump started */
+  bool                         completed; /* COMPLETE for this stream */
 };
 
 /****************************************************************************
@@ -254,6 +255,17 @@ static int audio_close(FAR struct file *filep)
       upper->head = priv->flink;
     }
 
+  /* The open list is stable under upper->lock. A lower half may need
+   * to wait for a DMA worker that calls back into the upper half while
+   * shutting down. Do not hold the callback spinlock across that wait.
+   */
+
+  spin_unlock_irqrestore(&upper->spinlock, flags);
+  if (priv->usermq != NULL)
+    {
+      file_put(priv->usermq);
+    }
+
   kmm_free(priv);
 
   /*  If the reference head decrement to NULL,
@@ -273,8 +285,6 @@ static int audio_close(FAR struct file *filep)
       kumm_free(upper->status);
       upper->status = NULL;
     }
-
-  spin_unlock_irqrestore(&upper->spinlock, flags);
 
   ret = OK;
   nxmutex_unlock(&upper->lock);
@@ -352,6 +362,20 @@ static inline void audio_setstate(FAR struct audio_upperhalf_s *upper,
   irqstate_t flags;
 
   flags = spin_lock_irqsave(&upper->spinlock);
+  /* A finite stream may deliver COMPLETE before the client calls STOP.
+   * In that case there is no second callback to finish draining. Keep
+   * calling the driver's stop method so it can reclaim its worker.
+   */
+
+  if (state == AUDIO_STATE_PREPARED)
+    {
+      upper->completed = false;
+    }
+  else if (state == AUDIO_STATE_DRAINING && upper->completed)
+    {
+      state = AUDIO_STATE_OPEN;
+    }
+
   upper->status->state = state;
   spin_unlock_irqrestore(&upper->spinlock, flags);
 }
@@ -1555,6 +1579,7 @@ static inline void audio_complete(FAR struct audio_upperhalf_s *upper,
   audinfo("Entry\n");
 
   flags = spin_lock_irqsave(&upper->spinlock);
+  upper->completed = true;
   if (upper->status && (upper->status->state == AUDIO_STATE_DRAINING))
     {
       upper->status->state = AUDIO_STATE_OPEN;

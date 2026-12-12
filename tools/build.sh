@@ -118,16 +118,16 @@ function build_board_cmake()
     return 0
   fi
   # check parallelism
-  j_arg=$(echo ${@:2} |grep -oP '\-j[0-9]+')
+  j_arg=$(printf '%s\n' "${@:2}" | grep -Eo -e '^-j[0-9]+$')
   # cmake verbose
   v_arg=""
 
   # remove the -Wno-cpp build option from ghs build options
   GHS_OPTS_STRING="CONFIG_ARM_TOOLCHAIN_GHS=y"
   TASKING_OPTS_STRING="CONFIG_TRICORE_TOOLCHAIN_TASKING=y"
-  defconfig_path=$1/defconfig
-  valid_defconfig_path=$(echo ${defconfig_path} | sed 's/^.\{3\}//')
-  if grep -qE "^(${GHS_OPTS_STRING}|${TASKING_OPTS_STRING})$" "${valid_defconfig_path}"; then
+  defconfig_path=${1%/}/defconfig
+  if [ -f "${defconfig_path}" ] &&
+     grep -qE "^(${GHS_OPTS_STRING}|${TASKING_OPTS_STRING})$" "${defconfig_path}"; then
     echo "EXTRA_FLAGS are required to update the when using the GHS toolchain."
     EXTRA_FLAGS=$(echo "$EXTRA_FLAGS" | sed 's/-Wno-cpp//' | xargs)
   fi

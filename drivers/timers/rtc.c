@@ -445,9 +445,13 @@ static int rtc_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
         struct lower_setalarm_s lowerinfo;
         int alarmid;
 
-        DEBUGASSERT(alarminfo != NULL);
+        if (alarminfo == NULL || alarminfo->id >= CONFIG_RTC_NALARMS)
+          {
+            ret = -EINVAL;
+            break;
+          }
+
         alarmid = alarminfo->id;
-        DEBUGASSERT(alarmid >= 0 && alarmid < CONFIG_RTC_NALARMS);
 
         /* Is the alarm active? */
 
@@ -516,9 +520,13 @@ static int rtc_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
         struct lower_setrelative_s lowerinfo;
         int alarmid;
 
-        DEBUGASSERT(alarminfo != NULL);
+        if (alarminfo == NULL || alarminfo->id >= CONFIG_RTC_NALARMS)
+          {
+            ret = -EINVAL;
+            break;
+          }
+
         alarmid = alarminfo->id;
-        DEBUGASSERT(alarmid >= 0 && alarmid < CONFIG_RTC_NALARMS);
 
         /* Is the alarm active? */
 
@@ -584,7 +592,11 @@ static int rtc_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
         FAR struct rtc_alarminfo_s *upperinfo;
         int alarmid = (int)arg;
 
-        DEBUGASSERT(alarmid >= 0 && alarmid < CONFIG_RTC_NALARMS);
+        if (arg >= CONFIG_RTC_NALARMS)
+          {
+            ret = -EINVAL;
+            break;
+          }
 
         upperinfo = &upper->alarminfo[alarmid];
 
@@ -614,9 +626,13 @@ static int rtc_ioctl(FAR struct file *filep, int cmd, unsigned long arg)
         struct lower_rdalarm_s lowerinfo;
         int alarmid;
 
-        DEBUGASSERT(alarmquery != NULL);
+        if (alarmquery == NULL || alarmquery->id >= CONFIG_RTC_NALARMS)
+          {
+            ret = -EINVAL;
+            break;
+          }
+
         alarmid = alarmquery->id;
-        DEBUGASSERT(alarmid >= 0 && alarmid < CONFIG_RTC_NALARMS);
 
         /* Is the alarm active? */
 

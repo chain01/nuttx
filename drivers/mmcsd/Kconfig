@@ -130,6 +130,13 @@ config MMCSD_SDIO
 
 if MMCSD_SDIO
 
+config MMCSD_SD_HIGHSPEED
+	bool
+	help
+		Enable SD memory CMD6 High Speed negotiation for hosts that
+		advertise SDIO_CAPS_SD_HS_MODE and implement
+		CLOCK_SD_TRANSFER_4BIT_HS. This keeps 3.3 V signaling.
+
 config SDIO_MUXBUS
 	bool "SDIO bus share support"
 	default n

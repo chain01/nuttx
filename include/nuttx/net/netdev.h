@@ -836,6 +836,12 @@ void netdev_carrier_off(FAR struct net_driver_s *dev);
 
 uint16_t chksum(uint16_t sum, FAR const uint8_t *data, uint16_t len);
 
+#ifdef CONFIG_NET_ARCH_CHKSUM
+/* Incremental update used by the generic IOB walker across odd fragments. */
+uint16_t checksum(uint16_t sum, FAR const uint8_t *data, uint16_t len,
+                  FAR bool *odd);
+#endif
+
 /****************************************************************************
  * Name: chksum_iob
  *

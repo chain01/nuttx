@@ -1741,7 +1741,12 @@ static ssize_t mmcsd_readmultiple(FAR struct mmcsd_part_s *part,
   else
 #endif
     {
-      SDIO_RECVSETUP(priv->dev, buffer, nbytes);
+      ret = SDIO_RECVSETUP(priv->dev, buffer, nbytes);
+      if (ret != OK)
+        {
+          SDIO_CANCEL(priv->dev);
+          return ret;
+        }
     }
 
 #ifdef CONFIG_MMCSD_MMCSUPPORT
@@ -1753,6 +1758,7 @@ static ssize_t mmcsd_readmultiple(FAR struct mmcsd_part_s *part,
       ret = mmcsd_setblockcount(priv, nblocks);
       if (ret != OK)
         {
+          SDIO_CANCEL(priv->dev);
           return ret;
         }
     }
@@ -1776,19 +1782,24 @@ static ssize_t mmcsd_readmultiple(FAR struct mmcsd_part_s *part,
   if (ret != OK)
     {
       ferr("ERROR: CMD18 transfer failed: %d\n", ret);
-      return ret;
     }
 
-  if (IS_SD(priv->type) && !priv->cmd23support)
+  /* Terminate an open-ended SD read even on data errors. Do not
+   * report a successful read when STOP_TRANSMISSION failed.
+   */
+
+  if (IS_SD(priv->type) && (!priv->cmd23support || ret != OK))
     {
-      /* Send STOP_TRANSMISSION */
-
-      ret = mmcsd_stoptransmission(priv);
-
-      if (ret != OK)
+      int stop = mmcsd_stoptransmission(priv);
+      if (ret == OK)
         {
-          ferr("ERROR: mmcsd_stoptransmission failed: %d\n", ret);
+          ret = stop;
         }
+    }
+
+  if (ret != OK)
+    {
+      return ret;
     }
 
   /* On success, return the number of blocks read */
@@ -2180,7 +2191,18 @@ static ssize_t mmcsd_writemultiple(FAR struct mmcsd_part_s *part,
   else
 #endif
     {
-      SDIO_SENDSETUP(priv->dev, buffer, nbytes);
+      ret = SDIO_SENDSETUP(priv->dev, buffer, nbytes);
+      if (ret != OK)
+        {
+          SDIO_CANCEL(priv->dev);
+          if (IS_SD(priv->type) &&
+              (priv->caps & SDIO_CAPS_DMABEFOREWRITE) == 0)
+            {
+              mmcsd_stoptransmission(priv);
+            }
+
+          return ret;
+        }
     }
 
   /* If Controller needs DMA setup before write then only send CMD25 now. */
@@ -2215,7 +2237,7 @@ static ssize_t mmcsd_writemultiple(FAR struct mmcsd_part_s *part,
        */
     }
 
-  if (IS_SD(priv->type) && !priv->cmd23support)
+  if (IS_SD(priv->type) && (!priv->cmd23support || evret != OK))
     {
       /* Send STOP_TRANSMISSION */
 
@@ -3683,6 +3705,162 @@ static int mmcsd_multi_iocmd(FAR struct mmcsd_part_s *part,
 }
 #endif
 
+#ifdef CONFIG_MMCSD_SD_HIGHSPEED
+/****************************************************************************
+ * Name: mmcsd_sd_highspeed
+ *
+ * Description:
+ *   Check and select SD memory function group 1, function 1. This is
+ *   3.3 V High Speed, not UHS. Leave the remaining groups unchanged.
+ *
+ ****************************************************************************/
+
+static int mmcsd_sd_highspeed(FAR struct mmcsd_state_s *priv,
+                              FAR const uint32_t *scr)
+{
+  static const uint32_t args[] =
+    {
+      0x00fffff1, 0x80fffff1, 0x00fffff1
+    };
+
+  FAR struct sdio_dev_s *dev = priv->dev;
+  uint32_t words[16];
+  FAR uint8_t *status = (FAR uint8_t *)words;
+  sdio_eventset_t events;
+  uint32_t r1;
+  int cancel = OK;
+  int step;
+  int ret;
+
+  /* CSD[95:84] is CCC, bit 10 indicates SWITCH_FUNC. The SCR arrives
+   * in wire order. SD_SPEC 0 (SD 1.0) predates this command.
+   */
+
+  if (!IS_SD(priv->type) || !priv->widebus ||
+      (priv->caps & SDIO_CAPS_SD_HS_MODE) == 0 ||
+      (priv->caps & (SDIO_CAPS_4BIT | SDIO_CAPS_4BIT_ONLY)) == 0 ||
+      (priv->caps & SDIO_CAPS_1BIT_ONLY) != 0 ||
+      (priv->buswidth & MMCSD_SCR_BUSWIDTH_4BIT) == 0 ||
+      (priv->csd[1] & (1u << 30)) == 0 ||
+      (((FAR const uint8_t *)scr)[0] & 15) == 0)
+    {
+      return OK;
+    }
+
+  for (step = 0; step < 3; step++)
+    {
+      if (step == 2)
+        {
+          /* Verify another CRC-checked data transfer at the new rate. */
+
+          SDIO_CLOCK(dev, CLOCK_SD_TRANSFER_4BIT_HS);
+          MMCSD_USLEEP(MMCSD_CLK_DELAY);
+        }
+
+      /* CMD6 always returns 64 bytes, independent of CMD16. */
+
+      memset(words, 0, sizeof(words));
+      SDIO_BLOCKSETUP(dev, sizeof(words), 1);
+      SDIO_WAITENABLE(dev, SDIOWAIT_TRANSFERDONE | SDIOWAIT_TIMEOUT |
+                      SDIOWAIT_ERROR, MMCSD_BLOCK_RDATADELAY);
+      ret = SDIO_RECVSETUP(dev, status, sizeof(words));
+      if (ret == OK)
+        {
+          ret = mmcsd_sendcmdpoll(priv, SD_CMD6, args[step]);
+        }
+
+      if (ret == OK)
+        {
+          ret = SDIO_RECVR1(dev, SD_CMD6, &r1);
+          if (ret == OK &&
+              (r1 & (MMCSD_R1_ERRORMASK | MMCSD_R1_CARDISLOCKED)) != 0)
+            {
+              fwarn("SD CMD6 status: %08" PRIx32 "\n", r1);
+              ret = -EIO;
+            }
+        }
+
+      if (ret == OK)
+        {
+          events = SDIO_EVENTWAIT(dev);
+          if (events != SDIOWAIT_TRANSFERDONE)
+            {
+              ret = (events & SDIOWAIT_TIMEOUT) ? -ETIMEDOUT : -EIO;
+            }
+        }
+
+      if (ret != OK)
+        {
+          cancel = SDIO_CANCEL(dev);
+          break;
+        }
+
+      /* SWITCH_FUNC status is big-endian. Group 1 support is [415:400],
+       * selection [379:376], and busy [287:272] in format version 1.
+       */
+
+      if (!(status[13] & 2) || (status[16] & 15) != 1 ||
+          status[17] > 1 || (status[17] == 1 && (status[29] & 2)))
+        {
+          fwarn("SD CMD6 support=%02x result=%02x version=%02x busy=%02x\n",
+                status[13], status[16], status[17], status[29]);
+          ret = -ENOTSUP;
+          break;
+        }
+    }
+
+  if (step == 2)
+    {
+      SDIO_CLOCK(dev, CLOCK_SD_TRANSFER_4BIT);
+      MMCSD_USLEEP(MMCSD_CLK_DELAY);
+    }
+
+  if (cancel != OK)
+    {
+      return cancel;
+    }
+
+  SDIO_BLOCKSETUP(dev, priv->blocksize, 1);
+  if (step == 3)
+    {
+      priv->mode = EXT_CSD_HS_TIMING_HS;
+      finfo("SD CMD6: High Speed verified\n");
+      return OK;
+    }
+
+  /* Both default and High Speed cards accept the normal clock. Do not
+   * expose a device after an ambiguous switch unless CMD13 confirms it
+   * is selected, error-free and ready to transfer at that clock.
+   */
+
+  fwarn("SD CMD6 step %d failed: %d, using normal clock\n", step, ret);
+  if (!SDIO_PRESENT(dev))
+    {
+      return -ENODEV;
+    }
+
+  ret = mmcsd_sendcmdpoll(priv, MMCSD_CMD13, (uint32_t)priv->rca << 16);
+  if (ret == OK)
+    {
+      ret = SDIO_RECVR1(dev, MMCSD_CMD13, &r1);
+    }
+
+  if (ret != OK)
+    {
+      return ret;
+    }
+
+  if ((r1 & (MMCSD_R1_ERRORMASK | MMCSD_R1_CARDISLOCKED)) != 0 ||
+      !IS_STATE(r1, MMCSD_R1_STATE_TRAN) || !(r1 & MMCSD_R1_READYFORDATA))
+    {
+      ferr("ERROR: SD CMD6 recovery status: %08" PRIx32 "\n", r1);
+      return -EIO;
+    }
+
+  return OK;
+}
+#endif
+
 /****************************************************************************
  * Name: mmcsd_sdinitialize
  *
@@ -3841,11 +4019,15 @@ static int mmcsd_sdinitialize(FAR struct mmcsd_state_s *priv)
         }
     }
 
-  /* TODO: If wide-bus selected, then send CMD6 to see if the card supports
-   * high speed mode.  A new SDIO method will be needed to set high speed
-   * mode.
-   */
+#ifdef CONFIG_MMCSD_SD_HIGHSPEED
+  /* A previous card in this slot may have used High Speed. */
 
+  priv->mode = EXT_CSD_HS_TIMING_BC;
+  if (ret == OK)
+    {
+      return mmcsd_sd_highspeed(priv, scr);
+    }
+#endif
   return OK;
 }
 

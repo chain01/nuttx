@@ -432,10 +432,14 @@ int oneshot_cancel(FAR struct oneshot_lowerhalf_s *lower,
   int ret = OK;
 #ifdef CONFIG_ONESHOT_COUNT
   lower->ops->cancel(lower);
+  if (ts != NULL)
+    {
+      ret = oneshot_current(lower, ts);
+    }
 #else
+  /* Legacy lower halves already return the remaining time. */
   ret = lower->ops->cancel(lower, ts);
 #endif
-  oneshot_current(lower, ts);
   return ret;
 }
 
@@ -676,11 +680,18 @@ int oneshot_tick_cancel(FAR struct oneshot_lowerhalf_s *lower,
   int ret = OK;
 #ifdef CONFIG_ONESHOT_COUNT
   lower->ops->cancel(lower);
+  if (tick != NULL)
+    {
+      ret = oneshot_tick_current(lower, tick);
+    }
 #else
-  struct timespec ts;
+  struct timespec ts = {0};
   ret = lower->ops->cancel(lower, &ts);
+  if (ret == OK && tick != NULL)
+    {
+      *tick = clock_time2ticks_floor(&ts);
+    }
 #endif
-  oneshot_tick_current(lower, tick);
   return ret;
 }
 
